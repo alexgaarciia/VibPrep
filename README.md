@@ -259,6 +259,13 @@ Key parameters:
 - `p`: **asymmetry** (AsLS only). Smaller values push the baseline further below the peaks. Typical range: `0.001` – `0.05`.
 - `degree`: polynomial degree. Higher degrees follow more complex shapes but risk fitting the peaks themselves.
 
+In the pipeline, these parameters can be overridden with an optional third element in the step tuple (unspecified ones keep their defaults, unknown ones raise an error):
+
+```python
+("baseline", "als", {"lam": 1e6, "p": 0.001})
+("baseline", "polynomial", {"degree": 3})
+```
+
 AsLS and asPLS are implemented with [`pybaselines`](https://github.com/derb12/pybaselines).
 
 ### 4. Scatter correction (SNV)

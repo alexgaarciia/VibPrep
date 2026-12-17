@@ -12,6 +12,18 @@ from vibprep.derivatives import savgol_derivative
 from vibprep.normalization import intensity_normalization
 
 
+BASELINE_FUNCS = {
+    "polynomial": polynomial_baseline_correction,
+    "als": als_baseline_correction,
+    "aspls": aspls_baseline_correction,
+}
+
+BASELINE_DEFAULTS = {
+    "polynomial": {"degree": 2},
+    "als": {"lam": 1e5, "p": 0.01, "niter": 10},
+    "aspls": {"lam": 1e5, "max_iter": 10},
+}
+
 VALID_STEPS = {"baseline", "scatter", "smoothing", "derivative", "normalization"}
 
 
@@ -40,7 +52,11 @@ class PreprocessingPipeline():
             (e.g. ``(2000, 2500)``).
         - ``steps`` : list[tuple]
             Ordered list of preprocessing steps. Each element must be
-            a tuple ``(step_name, step_value)``.
+            a tuple ``(step_name, step_value)`` or
+            ``(step_name, step_value, params)``, where ``params`` is an
+            optional dict overriding the defaults of the method. Currently
+            used by ``"baseline"`` (e.g. ``("baseline", "als",
+            {"lam": 1e6, "p": 0.001})``).
 
     Examples
     --------
@@ -106,9 +122,11 @@ class PreprocessingPipeline():
         X, metadata = self._apply_average(X, metadata, groupby_cols)
         X, wavelengths = self._apply_trim(X, wavelengths)
 
-        for step_name, step_value in self.steps:
+        for step in self.steps:
+            step_name, step_value = step[0], step[1]
+            params = step[2] if len(step) > 2 else {}
             if step_name == "baseline":
-                X = self._apply_baseline(X, wavelengths, step_value)
+                X = self._apply_baseline(X, wavelengths, step_value, params)
             elif step_name == "scatter":
                 X = self._apply_scatter(X, step_value)
             elif step_name == "smoothing":
@@ -121,7 +139,14 @@ class PreprocessingPipeline():
         return X, wavelengths, metadata
     
     def _validate_steps(self):
-        for step_name, _ in self.steps:
+        for step in self.steps:
+            if len(step) not in (2, 3):
+                raise ValueError(
+                    f"Step must be (name, value) or (name, value, params): {step}"
+                )
+            step_name = step[0]
+            if len(step) == 3 and not isinstance(step[2], dict):
+                raise ValueError(f"Step params must be a dict: {step}")
             if step_name not in VALID_STEPS:
                 raise ValueError(
                     f"Unknown step: '{step_name}'. "
@@ -143,20 +168,24 @@ class PreprocessingPipeline():
     def _apply_trim(self, X, wavelengths):
         return trim_spectral_region(X, wavelengths, self.region, self.exclude)
 
-    def _apply_baseline(self, X, wavelengths, method):
+    def _apply_baseline(self, X, wavelengths, method, params=None):
         if method == "none":
             return X
-        elif method == "polynomial":
-            corrected, _ = polynomial_baseline_correction(X, wavelengths, degree=2)
-            return corrected
-        elif method == "als":
-            corrected, _ = als_baseline_correction(X, lam=1e5, p=0.01, niter=10)
-            return corrected
-        elif method == "aspls":
-            corrected, _ = aspls_baseline_correction(X, lam=1e5, max_iter=10)
-            return corrected
-        else:
+        if method not in BASELINE_DEFAULTS:
             raise ValueError(f"Unknown baseline method: '{method}'")
+        func = BASELINE_FUNCS[method]
+        kwargs = {**BASELINE_DEFAULTS[method], **(params or {})}
+        unknown = set(kwargs) - set(BASELINE_DEFAULTS[method])
+        if unknown:
+            raise ValueError(
+                f"Unknown parameters for baseline '{method}': {sorted(unknown)}. "
+                f"Valid: {sorted(BASELINE_DEFAULTS[method])}"
+            )
+        if method == "polynomial":
+            corrected, _ = func(X, wavelengths, **kwargs)
+        else:
+            corrected, _ = func(X, **kwargs)
+        return corrected
 
     def _apply_scatter(self, X, method):
         if method == "none":
